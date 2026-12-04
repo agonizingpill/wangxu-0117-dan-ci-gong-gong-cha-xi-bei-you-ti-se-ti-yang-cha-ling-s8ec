@@ -4,7 +4,7 @@ from math import sqrt
 
 from runtime.errors import BusinessError
 
-from domain import stock, vacancies
+from domain import ranking, stock, vacancies
 from domain.inputs import clock, number, pack, ref, sha
 
 COLOR_AXES = ("lightness", "a_axis", "b_axis")
@@ -67,15 +67,40 @@ def query(conn, body, _role):
         else:
             for reason in checked["exclusions"]:
                 removed[reason] = removed.get(reason, 0) + 1
-    ranked = sorted(eligible, key=lambda item: (item["distance"], item["cup"]))[:limit]
+    method = ranking.current_method(conn, goal["family"])
+    if method is not None:
+        # A published learned 排法 re-scores only the qualified cups using the
+        # family-specific coefficient learned from active trial evidence.
+        color_weight = method["color_weight"]
+        height_weight = method["height_weight"]
+        for item in eligible:
+            learned_score = (
+                item["delta_e"] / goal["delta_limit"] * color_weight
+                + item["height_delta"] / goal["height_limit"] * height_weight
+            )
+            item["original_distance"] = item["distance"]
+            item["learned_score"] = learned_score
+            item["distance"] = round(learned_score, 6)
+            item["ranked_by"] = method["code"]
+        ranked = sorted(eligible, key=lambda item: (item["learned_score"], item["cup"]))[:limit]
+        method_detail = method
+        rank_method_code = method["code"]
+    else:
+        ranked = sorted(eligible, key=lambda item: (item["distance"], item["cup"]))[:limit]
+        method_detail = ranking.original_descriptor()
+        rank_method_code = None
     bundle = {"candidates": ranked, "exclusion_counts": removed}
     fingerprint = sha([setting, vacancy, goal["revision"], revision, bundle])
     conn.execute(
-        "INSERT INTO candidate_snapshots VALUES (?,?,?,?,?,?,?,?)",
-        (snapshot, setting, vacancy, goal["revision"], revision, pack(bundle), fingerprint, clock(conn)),
+        "INSERT INTO candidate_snapshots(code,setting,vacancy,vacancy_revision,glaze_revision,"
+        "results,fingerprint,created_at,rank_method,rank_method_detail) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?)",
+        (snapshot, setting, vacancy, goal["revision"], revision, pack(bundle), fingerprint,
+         clock(conn), rank_method_code, pack(method_detail)),
     )
     return {"snapshot": snapshot, "vacancy_revision": goal["revision"], "glaze_revision": revision,
-            **bundle, "fingerprint": fingerprint}
+            **bundle, "fingerprint": fingerprint,
+            "rank_method": rank_method_code, "ranking_method": method_detail, "method": method_detail}
 
 
 def snapshot(conn, key):
@@ -109,6 +134,16 @@ def verify_candidate(conn, key, cup_key):
     return record, match
 
 
+def _frozen_method(record):
+    detail = record["rank_method_detail"] if "rank_method_detail" in record.keys() else None
+    if detail:
+        try:
+            return json.loads(detail)
+        except (ValueError, TypeError):
+            pass
+    return ranking.original_descriptor()
+
+
 def inspect(conn, body, _role):
     key = ref(body, "snapshot")
     record, target, chart = fresh(conn, key)
@@ -118,7 +153,24 @@ def inspect(conn, body, _role):
         if result["eligible"] and result["measurement_fingerprint"] == item["measurement_fingerprint"]:
             visible.append(item)
     return {"snapshot": key, "original_candidates": len(record["results"]["candidates"]),
-            "current_candidates": visible, "fingerprint": record["fingerprint"]}
+            "current_candidates": visible, "fingerprint": record["fingerprint"],
+            "rank_method": record["rank_method"] if "rank_method" in record.keys() else None,
+            "ranking_method": _frozen_method(record), "method": _frozen_method(record)}
+
+
+def archive(conn, body, _role):
+    """Return the frozen historical ordering and the method that produced it."""
+    key = ref(body, "snapshot")
+    record = snapshot(conn, key)
+    detail = _frozen_method(record)
+    return {"snapshot": key, "code": key,
+            "setting": record["setting"], "vacancy": record["vacancy"],
+            "vacancy_revision": record["vacancy_revision"],
+            "glaze_revision": record["glaze_revision"],
+            "results": record["results"], "candidates": record["results"]["candidates"],
+            "exclusion_counts": record["results"].get("exclusion_counts", {}),
+            "fingerprint": record["fingerprint"], "created_at": record["created_at"],
+            "rank_method": record["rank_method"], "ranking_method": detail, "method": detail}
 
 
 def compare_item(conn, body, _role):

@@ -18,4 +18,4 @@ Python 3.11.2 标准库。运行 `python3 -m app seed`、`python3 -m app demo`�
 6. 10:05 独立主管按当前柜台凭证签发出样收据。
 7. 11:00 归还并记录外观，损坏杯进入隔离。
 
-[色差及库存](docs/glaze-matching.md) 和 [柜台流转](docs/counter-flow.md) 解释详细规则。
+[色差及库存](docs/glaze-matching.md) 和 [柜台流转](docs/counter-flow.md) 解释详细规则。[试摆记录与按釉系学排序](docs/trial-ranking.md) 说明成对试摆、排法发布、撤回失效与并发约束。

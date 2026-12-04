@@ -1,5 +1,5 @@
 """Seed a fictional two-setting tea display and measured release alternatives."""
-from domain import holds, matching, releases
+from domain import holds, matching, ranking, releases, trials
 
 
 def seed(conn):
@@ -23,8 +23,16 @@ def seed(conn):
 def demo(conn):
     ranked = matching.query(conn, {"setting": "TABLE-FRONT", "vacancy": "SLOT-L", "snapshot": "SEARCH-DEMO"}, "viewer")
     key = ranked["candidates"][0]["cup"]
+    trial = trials.record(conn, {
+        "trial": "TRIAL-DEMO", "snapshot": "SEARCH-DEMO",
+        "cup_a": "CUP-ALPHA", "cup_b": "CUP-BETA", "chosen": "CUP-BETA",
+        "note": "展务试摆后挑了原排序靠后的杯"}, "operator")
+    method = ranking.publish(conn, {"family": "GLAZE-PALE", "method": "RANK-DEMO-PALE"}, "admin")
+    learned = matching.query(conn, {
+        "setting": "TABLE-FRONT", "vacancy": "SLOT-L", "snapshot": "SEARCH-DEMO-LEARNED"}, "viewer")
     reserved = holds.reserve(conn, {"snapshot": ranked["snapshot"], "cup": key, "hold": "HOLD-DEMO", "seconds": 300}, "operator")
     holds.attest(conn, {"hold": reserved["code"], "cup_mark": "MARK-ALPHA", "glaze_revision": 1,
                         "receipt": "COUNTER-DEMO", "note": "已核对同釉色带标记"}, "operator")
     signed = releases.sign(conn, {"hold": reserved["code"], "release": "RELEASE-DEMO", "counter_receipt": "COUNTER-DEMO"}, "admin")
-    return {"rank": ranked, "release": signed}
+    return {"rank": ranked, "trial": trial, "ranking": method,
+            "learned_rank": learned, "release": signed}
